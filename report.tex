@@ -11,20 +11,20 @@
 
 \begin{document}
 
-\title{Battery-less and Intermittently-powered Devices:\\
+\title{Batteryless and Intermittently-powered Devices:\\
 Attack Surface, Mitigation Mechanisms and Gaps}
 
 \author{Egemen Kancal%
 \thanks{Seminar report, IoT Security.}}
 
 \markboth{IoT Seminar Report, June~2026}%
-{Kancal: Battery-less and Intermittently-powered Devices}
+{Kancal: Batteryless and Intermittently-powered Devices}
 
 \maketitle
 
 \begin{abstract}
 Lorem ipsum dolor sit amet, consectetur adipiscing elit. This report
-surveys the attack surface of battery-less and intermittently-powered
+surveys the attack surface of batteryless and intermittently-powered
 devices, reviews general mitigation mechanisms across the power,
 network, and timing layers, and focuses in depth on state inconsistency
 and checkpointing vulnerabilities. Sed do eiusmod tempor incididunt ut
@@ -33,14 +33,12 @@ gaps and promising future directions.
 \end{abstract}
 
 \begin{IEEEkeywords}
-Intermittent computing, energy harvesting, battery-less devices,
+Intermittent computing, energy harvesting, batteryless devices,
 checkpointing, IoT security, attack surface.
 \end{IEEEkeywords}
 
 % IEEEtran is a two-column class; the table of contents is shown here
 % for the seminar draft so the section structure is easy to navigate.
-{\setlength{\columnsep}{20pt}
-\tableofcontents}
 \vspace{1em}
 
 \section{Introduction}
@@ -57,34 +55,129 @@ omnis iste natus error sit voluptatem accusantium doloremque
 laudantium, totam rem aperiam, eaque ipsa quae ab illo inventore
 veritatis et quasi architecto beatae vitae dicta sunt explicabo.
 
-\section{System Model and Anatomy of a Battery-less Device}
-Nemo enim ipsam voluptatem quia voluptas sit aspernatur aut odit aut
-fugit, sed quia consequuntur magni dolores eos qui ratione voluptatem
-sequi nesciunt. Neque porro quisquam est, qui dolorem ipsum quia dolor
-sit amet, consectetur, adipisci velit.
+\section{Anatomy of a Batteryless Device (System Model)}
 
-\subsection{Hardware Architecture}
-Quis autem vel eum iure reprehenderit qui in ea voluptate velit esse
-quam nihil molestiae consequatur, vel illum qui dolorem eum fugiat quo
-voluptas nulla pariatur. The energy harvester, energy buffer,
-microcontroller, and non-volatile memory form the core building blocks.
+Establishing a comprehensive overview of how batteryless devices function is necessary before evaluating their attack surface (Section~\ref{attack-surface-and-mitigations}) and specific vulnerabilities related to state inconsistency and checkpoints (Section~\ref{state-inconsistency-and-checkpointing}).
 
-\subsection{Execution Model}
-At vero eos et accusamus et iusto odio dignissimos ducimus qui
-blanditiis praesentium voluptatum deleniti atque corrupti quos dolores
-et quas molestias excepturi sint occaecati. The ``compute, die,
-restore'' lifecycle is illustrated in Fig.~\ref{fig_lifecycle}.
+Although platforms vary widely, a canonical intermittently-powered device consits of small set of building blocks: an \textbf{energy harvester} that converts an ambient source into electrical power; an \textbf{energy buffer}—typically a capacitor—that smooths the erratic supply; an ultra-low-power \textbf{microcontroller (MCU)} for computation; a mix of \textbf{volatile memory} (e.g., SRAM) that is erased on power failure and \textbf{non-volatile memory} (e.g., FRAM or Flash) that survives it; and a set of \textbf{sensors} and a \textbf{radio} for interacting with the environment~\cite{lucia2017intermittent}. Figure~\ref{fig:keycomponents} depicts an example of typical batteryless device architecture.
 
 \begin{figure}[!t]
 \centering
-\includegraphics[width=2.5in]{fig1}
-\caption{Illustrative ``compute, die, restore'' lifecycle of an
-intermittently-powered device across power failures (placeholder
-figure).}
-\label{fig_lifecycle}
+\includegraphics[width=\columnwidth]{figures/key-components}
+\caption{Key components of a typical batteryless device~\cite{ahmed2024batteryless}.}
+\label{fig:keycomponents}
 \end{figure}
 
+What sets this class apart from conventional embedded systems is not any one component but the consequence of their union under a scavenged supply: operation becomes \emph{intermittent}, proceeding in short bursts separated by power failures~\cite{hester2017future}. The remainder of this section follows the device from power to program. Section~II-A examines the **energy subsystem**—harvesting, storage, and distribution—that governs *when* the device runs; Section~II-B turns to **computation and memory**, including the checkpointing that lets execution span power failures; Section~II-C surveys the **programming and execution models** layered on this hardware; and Section~II-D distils the four **correctness challenges** they must solve—challenges that Section~III recasts as security weaknesses.
+
+\subsection{The Energy Subsystem}
+\label{background-the-energy-subsystem}
+\textbf{Energy Harvesting.} Unlike traditional systems that rely on a continuous power supply, batteryless devices harvest energy directly from their surrounding environment. The performance, schedule, and energy volume of these systems are strictly bound to their specific harvesting approaches, each presenting vastly different power magnitudes and environmental constraints. Table~\ref{tab:harvesting} summarizes the principal modalities, their typical harvested power, and their availability constraints. To illustrate, a compact solar cell can produce between tens of microwatts and tens of milliwatts under good lighting conditions. However, it generates no power at night and very little indoors. Meanwhile, radio-frequency (RF) harvesting gathers far less energy—ranging from nanowatts from everyday broadcast signals to microwatts from a dedicated transmitter—meaning it is mostly practical within indoor environments. Kinetic and mechanical energy sources offer a wide range of power, from small nanowatt buttons to multi-watt knobs. In contrast, thermal harvesting relies on a continuous temperature difference, which is typically only available in industrial settings or large infrastructure.
+
+\begin{table}[!t]
+\caption{Common ambient energy-harvesting modalities for
+intermittently-powered devices, with typical harvested power and
+availability constraints~\cite{lucia2017intermittent,hester2017future}.}
+\label{tab:harvesting}
+\footnotesize
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{|p{1.6cm}|p{1.9cm}|p{2.9cm}|}
+\hline
+\textbf{Modality} & \textbf{Typical power} & \textbf{Availability \& constraints}\\
+\hline
+Solar (photovoltaic) & 10s\,$\mu$W--10s\,mW (cm$^2$ cell) & Requires light; unavailable at night; weaker indoors\\
+\hline
+RF, ambient & nW range & Pervasive but minute energy\\
+\hline
+RF, dedicated (RFID reader, power transmitter) & $\mu$W range & Needs a nearby reader; mainly built environments\\
+\hline
+Kinetic / mechanical (vibration, motion) & nW (buttons, sliders) to multi-W (self-powered knobs) & Motion-dependent; bursty and irregular\\
+\hline
+Thermal (thermoelectric) & Gradient-dependent & Needs a large temperature gradient (infrastructure, industry)\\
+\hline
+\end{tabular}
+\end{table}
+
+Assuming the simplest system model, harvested energy is forwarded directly to the MCU and sensors. This model is only viable if the harvested energy continuously matches the system's current draw and load requirements. However, because harvested energy rarely aligns with the load, practical designs incorporate an energy buffer, thereby decoupling computation from the erratic power supply~\cite{lucia2017intermittent}.
+ 
+\textbf{Energy Storage and Buffering.} The energy buffer defines the capacity of the platform, which is fixed at design time. It bounds the longest computation a device can perform until a power failure. Almost every battery-less platform places a small \textbf{capacitor} between the harvester and the rest of the components. A capacitor charges and discharges almost instantly and tolerates effectively unlimited charge–discharge cycles without wearing out. The device consequently operates in a repeated charge–discharge rhythm: it accumulates harvested energy in the capacitor while drawing almost nothing, and once enough has been banked it switches on and computes until the stored charge is spent.
+
+Several factors explain why these devices rely on capacitors rather than batteries. Batteries are comparatively heavy, bulky, and fragile; they are sensitive to temperature, they wear out after a few years even when rechargeable, and with the billions or trillions of devices expected at the deep edge, the financial cost and environmental impact of replacing and disposing of them become prohibitive.~\cite{hester2017future}. Batteries also make energy management difficult: a battery's terminal voltage is a poor indicator of its remaining charge, because its usable capacity drifts with wear, temperature, and load. A capacitor inverts both trade-offs. It is small, cheap, and — most usefully for intermittent computing — its voltage is a direct and reliable proxy for the energy it currently holds, so hardware or software can simply sample that voltage to estimate the remaining energy and to anticipate an imminent brown-out. The price of these advantages is capacity: capacitors are not energy-dense. Super-capacitors recover roughly an order of magnitude more density but are larger and costlier, and a small rechargeable battery leaks far more slowly than a capacitor, which lets it carry a device through long periods without any harvestable energy. The magnitudes involved make this constraint vivid. A typical RF-powered platform such as the WISP buffers its energy in a 10 µF capacitor storing on the order of 100 µJ, whereas the two AA batteries of a conventional sensor mote store more than 20,000 J — about eight orders of magnitude more~\cite{ransford2011mementos}. A battery-less device must therefore squeeze useful work into tiny energy windows, and because the capacitor is deliberately kept small to limit the device's physical footprint, those windows are tighter still~\cite{mottola2024energy}. This single tension — abundant but erratic ambient energy, stored in a minuscule buffer — is what the rest of the system exists to manage. Whatever the choice, capacity is fixed at design time, and that fixed capacity sets a hard ceiling on the amount of computation a device can complete in a single power cycle before the next failure~\cite{lucia2017intermittent}.
+
+\textbf{Power Management and Distribution.} Simply storing energy is not sufficient; the device also requires a specific rule to determine when to use that power. If the device tried to operate whenever the buffer held even a slight charge, it would continuously fail. This rapid on-and-off cycle prevents the capacitor from saving enough energy to perform useful work, resulting in endless restarts with no actual progress. To prevent this, intermittent platforms gate operation with two voltage thresholds. The device powers on only once the capacitor has charged up to a turn-on threshold $V_{\mathrm{on}}$, and it powers off again once the voltage falls to a turn-off threshold $V_{\mathrm{off}}$ — for example $V_{\mathrm{on}} = 3.3$\,V and $V_{\mathrm{off}} = 1.8$\,V on a common MSP430-class platform~\cite{mottola2024energy}. Configuring these thresholds requires balancing competing priorities. Although a higher $V_{on}$ accumulates more energy and enables greater computational output per burst, it simultaneously extends the initial charging time needed before the device can function.
+
+This process creates the characteristic sawtooth pattern of intermittent operation: the capacitor voltage increases during charging until it reaches $V_{on}$, the device activates for a brief computational burst that drops the voltage to $V_{off}$, and the system shuts down before repeating the cycle~\cite{lucia2017intermittent,hester2017future}. These active periods are extremely short, leading to frequent power failures; on platforms like the WISP, power can fail every 100 milliseconds~\cite{lucia2017intermittent,ransford2011mementos}. An additional complication arises when a device distributes its energy storage across multiple independent capacitors for different subsystems. Because each capacitor charges and drains on its own schedule, various components become available at different, unpredictable times—a design feature that, as Section~\ref{attack-surface-and-mitigations} demonstrates, an attacker can later exploit as a vulnerability~\cite{lucia2017intermittent,mottola2024energy}.
+
+\subsection{Computation and Memory}
+\label{background-computation-and-memory}
+\textbf{Volatile vs Non-Volatile Memory.} While the energy subsystem dictates when a device operates, its memory architecture determines which data survives a power loss. The critical distinction lies between volatile memory (such as SRAM or DRAM), which loses its contents immediately when the power drops, and non-volatile memory (like Flash or FRAM), which preserves its state across reboots~\cite{lucia2017intermittent}. In a continuously powered system, this difference is largely a performance consideration. However, in an intermittent system, it defines the strict boundary between lost and retained data, forming the essential foundation for checkpointing and all subsequent consistency guarantees.
+
+The two prevailing non-volatile memory technologies differ significantly in their performance characteristics. While flash memory offers high density and low cost, it is poorly suited for frequent data logging due to structural constraints: it can only be erased in large blocks (e.g., 512 B on the MSP430), its bits are effectively immutable until an entire segment is cleared, and its write operations require roughly two orders of magnitude more time and energy than SRAM. These limitations are further compounded because flash memory frequently serves a dual purpose as program storage~\cite{ransford2011mementos}. In contrast, ferroelectric RAM (FRAM) mitigates most of these drawbacks. It is byte-addressable, fast, highly durable, and exhibits energy consumption characteristics comparable to volatile memory. Consequently, FRAM has become the standard storage medium for intermittent computing platforms. Nevertheless, FRAM still incurs performance advantages relative to volatile memory: an access consumes approximately two to three times the energy of an SRAM access on the MSP430FR5969. Furthermore, while its 50–80 ns latency is considerably higher than SRAM's ~10 ns, both technologies operate effectively within a single clock cycle at the low clock frequencies (ca. 8 MHz) typical of these microcontrollers~\cite{lucia2017intermittent}. This structural shift in memory architecture directly influences the underlying software execution models. Rather than relying on traditional, continuous execution, systems equipped with non-volatile main memory (like FRAM) frequently adopt intermittent computing models.
+
+\textbf{The Intermittent Execution Model.} On a continuously powered system, a program is assumed to start, execute, and terminate within a single, uninterrupted lifecycle. Intermittent execution fundamentally dismantles this assumption. Rather than executing as a single continuous thread, an intermittently powered program runs as a sequence of brief bursts~\cite{lucia2015dino}. Within this paradigm, a reboot is not a graceful shutdown but an abrupt disruption with two immediate consequences: all volatile state, including registers, the stack, and global variables held in SRAM, is lost, whereas non-volatile memory retains its most recent state, and execution control is reset to the entry point of \texttt{main()} \cite{lucia2015dino}. In these systems, power failure is no longer a rare exception to manage defensively, but rather the standard operational state around which the entire system must be architected. Without system support, this behavior leads directly to a runtime pathology. Because every reboot restarts the program from \texttt{main()} and erases volatile progress, any computation requiring more energy than a single power cycle can supply will never complete. Instead, the system repeatedly executes the same initial instructions after each failure, only to be interrupted again before making forward progress. Ransford et al. termed such a perpetually restarting computation a \emph{Sisyphean} task, after the mythological figure condemned to roll a boulder uphill indefinitely~\cite{ransford2011mementos}. Escaping this trap requires a mechanism that preserves progress across power failures; the canonical approach to achieving this is checkpointing, which is described in the following section.
+
+\textbf{Checkpointing.} The way out of \emph{Sisyphean} re-execution is to save progress before energy runs out and resume from it afterward. Checkpointing does exactly this: at chosen points during execution the system copies its volatile execution context — the registers, the stack, and the global variables — into non-volatile memory, so that after a power failure it can reload that snapshot and continue rather than restart from \texttt{main()}. The difficulty unique to this setting is deciding the time frequiency of checkpoints. Saving state itself costs time and energy, and a checkpoint is only useful if it completes before the device browns out; yet the energy budget is tiny and the supply unpredictable~\cite{ransford2011mementos}.
+
+Mementos established the template that later systems refined. It instruments the program at compile time, inserting lightweight trigger points — for instance at loop back-edges or function returns — at which the running program estimates its remaining energy by sampling the capacitor voltage; when that voltage has fallen below a threshold $V_{\mathrm{thresh}}$ the device takes a checkpoint, and otherwise it continues~\cite{ransford2011mementos}.
+
+The design follows a deliberate principle of reasoning minimally about energy at compile time and maximally at run time, and it requires no hardware modification, running on stock microcontrollers. To stay correct even if power fails mid-checkpoint, Mementos writes a checkpoint's length first and a validating "magic number" last, so an incomplete checkpoint can be detected and discarded during recovery. None of this is free: depending on how conservatively it is tuned, Mementos adds on the order of 65–360 \% to a program's run time — an overhead that later systems (Section II-C) work hard to reduce. Checkpointing also quietly introduces a deeper problem — the saved snapshot of volatile state can fall out of step with the non-volatile memory that survived the failure — which we defer to the consistency discussion in Section II-D and the deep dive in Section IV.
+
+\textbf{Peripherals, I/O, and Sensors.} Memory is not the only state a power failure disturbs. A device's peripherals — its sensors, radios, and actuators — introduce a second, subtler fragility, because much of their state lives in the physical world rather than in addressable memory. Sensor readings, for one, are perishable: a value buffered across a long outage may describe an environment that no longer exists, and a multi-sample read intended to be atomic can be split by a brown-out, leaving the device holding data that was never simultaneously true~\cite{lucia2017intermittent}. Persisting more memory does nothing to repair this, because the inconsistency is between the device and its surroundings, not within its memory.
+
+Furthermore, some state is fundamentally not latchable. A MEMS sensor or radio peripheral cannot simply have its configuration registers snapshotted and reloaded; it must be returned to a working state by executing its initialisation routine after every power-up, so full non-volatility is at best a partial fix~\cite{lucia2017intermittent}. Worse, some operations must not be repeated at all. Actuation and other non-idempotent I/O have side effects in the world that re-execution cannot undo — in DINO's memorable phrasing, a system ``cannot un-launch a rocket or un-toast bread'' — so naively resuming across a failure can duplicate an irreversible action~\cite{lucia2015dino}. Practical systems therefore provide escape hatches; Mementos, for instance, lets non-idempotent code be marked so the checkpointing instrumentation leaves it untouched~\cite{ransford2011mementos}. Taken together, peripherals reveal that an intermittent node is really a small distributed system — an MCU, a harvester, several sensors, and storage, each with its own energy demands and its own notion of valid state — whose parts must be kept mutually consistent across constant failure~\cite{hester2017future}.
+
+\subsection{Programming and Execution Models - State of Art}
+\label{background-programming-models}
+Checkpointing keeps a program \emph{progressing}, but a decade of research has produced a richer design space aimed at keeping intermittent programs both \emph{correct} and \emph{efficient}, organised into two broad families that Table~\ref{tab:models} summarises. The first, \emph{checkpoint-based} systems, treat persistence as something the system provides transparently beneath the application; they differ mainly in how they decide what and when to save. Mementos and the adaptive Chinchilla place checkpoints dynamically — the former triggering on capacitor voltage, the latter over-provisioning checkpoints to guarantee progress and then disabling them again to claw back performance~\cite{ransford2011mementos,maeng2018adaptive}. DINO adds explicit consistency guarantees spanning volatile and non-volatile state at a modest 1.8–2.7$\times$ overhead~\cite{lucia2015dino}. Ratchet and Clank sidestep the ``when to checkpoint'' question altogether by decomposing the program into \emph{idempotent} regions that are safe to re-execute, realised in software at under 60\% overhead and in dedicated hardware at as little as 2.5\%, respectively~\cite{vanderwoude2016ratchet,hicks2017clank}.
+
+The second family, \emph{task-based} systems, asks the programmer to share responsibility for correctness. Instead of snapshotting arbitrary execution state, the program is written as a set of small, atomic, restartable \emph{tasks}, and the runtime guarantees that each task either completes or re-executes cleanly from its beginning. Chain realises this with explicit \emph{channels} between tasks: a task may read from or write to a given channel but never both, so its inputs are always consistent and it can be restarted without ever observing a half-finished update — and because all working variables are task-local, Chain avoids checkpointing volatile state entirely~\cite{colin2016chain,lucia2017intermittent}. Alpaca instead \emph{privatises} the data a task shares, operating on private copies that are committed atomically when the task ends~\cite{maeng2017alpaca,lucia2017intermittent}. The two families trade programmer effort against transparency and runtime cost, and the right choice depends on the application. The essential point to carry forward, however, is that every one of these systems was engineered for correctness and efficiency under intermittency — and not one of them was designed to keep the \emph{persisted state itself secure}, a gap that Sections~\ref{attack-surface-and-mitigations} and~\ref{state-inconsistency-and-checkpointing} make central.
+
+\begin{table*}[!t]
+\caption{Representative programming and execution models for intermittent
+computing, by family, mechanism, hardware requirement, and reported
+overhead.}
+\label{tab:models}
+\footnotesize
+\renewcommand{\arraystretch}{1.25}
+\centering
+\begin{tabular}{|l|l|l|c|l|}
+\hline
+\textbf{System} & \textbf{Family} & \textbf{Mechanism} & \textbf{HW?} & \textbf{Reported overhead}\\
+\hline
+Mementos~\cite{ransford2011mementos} & Checkpoint (dynamic) & Voltage-triggered snapshot & No & $\approx$65–360\%\\
+\hline
+DINO~\cite{lucia2015dino} & Checkpoint + versioning & Task-atomic; volatile+NV consistency & No & 1.8–2.7$\times$\\
+\hline
+Ratchet~\cite{vanderwoude2016ratchet} & Checkpoint (idempotency) & Idempotent sections, compiler & No & $<$60\%\\
+\hline
+Clank~\cite{hicks2017clank} & Checkpoint (idempotency) & Hardware access monitors & Yes & As low as 2.5\%\\
+\hline
+Chinchilla~\cite{maeng2018adaptive} & Checkpoint (adaptive) & Over-provision, then disable & No & 125\% faster vs.\ Ratchet\\
+\hline
+Chain~\cite{colin2016chain} & Task-based & Tasks + channels & No & --- (memory cost)\\
+\hline
+Alpaca~\cite{maeng2017alpaca} & Task-based & Privatization + idempotence & No & ---\\
+\hline
+\end{tabular}
+\end{table*}
+
+\subsection{Core Correctness Challenges}
+\label{background-correctness-challenges}
+The mechanisms of the preceding subsections keep an intermittent program alive, but they leave it with four recurring correctness challenges drawn from the intermittent-computing literature~\cite{lucia2017intermittent}. Each is conventionally treated as a reliability concern, yet each — as Section~\ref{attack-surface-and-mitigations} argues — doubles as a security-relevant weakness. We introduce them here and expand the deepest, data consistency, in Section~\ref{state-inconsistency-and-checkpointing}.
+
+\textbf{Control-Flow Integrity Across Reboots.} The most basic casualty of intermittence is control flow. In a continuously powered program, control moves between statements along edges the programmer wrote and the compiler can see. A power failure adds an edge that appears in neither: from \emph{any} instruction, execution can be thrown back — to \texttt{main()} under naive re-execution, to the last checkpoint, or to a task boundary — a non-local jump expressed nowhere in the source~\cite{lucia2017intermittent,ransford2014nonvolatile}. DINO makes this precise by augmenting the control-flow graph with \emph{failure-induced edges}; under dynamic checkpointing essentially every program point gains an edge to every possible resume point, so the augmented graph contains on the order of $|V|^2$ such edges~\cite{lucia2015dino}. Reasoning about correctness — and, later, about security — therefore means reasoning about a vast space of execution paths that no continuously powered analysis would ever consider.
+
+\textbf{Memory and Data Consistency.} If control flow is the first casualty, data consistency is the deepest. On recovery, volatile state (registers, stack, globals) is rolled back to the last checkpoint, but byte-addressable non-volatile memory keeps whatever it last held — so the two can disagree, leaving the program in a state that \emph{no continuous execution could ever produce}~\cite{lucia2017intermittent,lucia2015dino}. The root cause is the \emph{write-after-read} (WAR) dependency on a non-volatile location: a value is read, then overwritten, and if a failure rewinds the volatile side but not the non-volatile write, re-execution reads the wrong input and behaves non-idempotently~\cite{ransford2014nonvolatile}. Ransford and Lucia distinguish two flavours — \emph{NV-internal} inconsistency, where a non-volatile data structure is only partially updated when power fails, and \emph{NV-external} inconsistency, where non-volatile memory updated after a checkpoint reflects an interrupted ``future'' that the restored volatile state has not reached~\cite{ransford2014nonvolatile}. This is the seed of the report's deep focus: the full treatment, with examples and the atomicity-versus-idempotence distinction, follows in Section~\ref{state-inconsistency-and-checkpointing}.
+
+\textbf{Environmental and Temporal Consistency.} A device can be internally consistent and still be wrong about the world and about time. Sensed data spoil across a long outage, and an atomic multi-sensor read can be torn in half by a failure, so the values a program acts on may no longer describe its environment~\cite{lucia2017intermittent}. More fundamentally, a device that loses power loses its sense of time: with the clock unpowered it cannot tell how long it was off, which breaks any logic depending on elapsed time or freshness unless a persistent or remanence-based timekeeper is added~\cite{hester2017future,lucia2017intermittent}. This lost sense of time is not merely a correctness nuisance — as Sections~\ref{attack-surface-and-mitigations} and~\ref{state-inconsistency-and-checkpointing} show, it is exactly what enables replay and freshness attacks against intermittent devices~\cite{krishnan2019secure}.
+
+\textbf{Distributed Coordination.} The final challenge appears when intermittent devices must coordinate with one another. Two battery-less nodes can exchange data only during the rare, uncontrolled moments when both happen to be powered at once, which turns any multi-device protocol into a problem of aligning independent and unpredictable duty cycles~\cite{lucia2017intermittent,hester2017future}. The difficulty is compounded by energy economics: communicating costs roughly an order of magnitude more energy than an equivalent stretch of computation, so the very activity that requires two devices to be awake together is also among the most expensive things either can do~\cite{lucia2017intermittent}. The same fragmentation recurs \emph{inside} a single node when its energy storage is federated across several capacitors, leaving each subsystem independently intermittent and turning even on-device coordination into a scheduling problem~\cite{lucia2017intermittent}.
+
+Each of these challenges is conventionally framed as a correctness problem. But notice what they share: the system's resilience now rests on persistent state in non-volatile memory and on a fragile dependence on the energy supply itself. Persisted checkpoints outlive the power cycle — and so does any secret inside them — while the harvested supply that dictates whether the device makes progress is, by construction, an external and largely uncontrolled input. The very mechanisms that make intermittent computing correct are therefore exactly the ones that widen its attack surface, the subject of Section~\ref{attack-surface-and-mitigations}. 
+
+
 \section{Broad Attack Surface and General Mitigations}
+\label{attack-surface-and-mitigations}
 Et harum quidem rerum facilis est et expedita distinctio. Nam libero
 tempore, cum soluta nobis est eligendi optio cumque nihil impedit quo
 minus id quod maxime placeat facere possimus.
@@ -124,6 +217,7 @@ Checkpoint corruption & Atomic, authenticated checkpoints\\
 \end{table}
 
 \section{Deep Focus: State Inconsistency and Checkpointing}
+\label{state-inconsistency-and-checkpointing}
 Quis autem vel eum iure reprehenderit qui in ea voluptate velit esse
 quam nihil molestiae consequatur. Sed ut perspiciatis unde omnis iste
 natus error sit voluptatem accusantium doloremque laudantium.
@@ -149,13 +243,105 @@ voluptatem quia voluptas sit aspernatur aut odit aut fugit.
 Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod
 tempor incididunt ut labore et dolore magna aliqua.
 
-\begin{thebibliography}{1}
+\begin{thebibliography}{99}
 \bibliographystyle{IEEEtran}
 
+% --- General: batteryless & intermittent computing ---
 \bibitem{lucia2017intermittent}
 B. Lucia, V. Balaji, A. Colin, K. Maeng, and E. Ruppel, ``Intermittent
 computing: Challenges and opportunities,'' in \textit{2nd Summit on
 Advances in Programming Languages (SNAPL 2017)}, 2017, pp.~8:1--8:14.
+
+\bibitem{ransford2011mementos}
+B. Ransford, J. Sorber, and K. Fu, ``Mementos: System support for
+long-running computation on RFID-scale devices,'' in \textit{Proc. 16th
+Int. Conf. Architectural Support for Programming Languages and Operating
+Systems (ASPLOS)}, 2011, pp.~159--170.
+
+\bibitem{hester2017future}
+J. Hester and J. Sorber, ``The future of sensing is batteryless,
+intermittent, and awesome,'' in \textit{Proc. 15th ACM Conf. Embedded
+Networked Sensor Systems (SenSys)}, 2017.
+
+\bibitem{ahmed2024batteryless}
+S. Ahmed, B. Islam, K. S. Yildirim, M. Zimmerling, P. Pawe\l{}czak,
+M. H. Alizai, B. Lucia, L. Mottola, J. Sorber, and J. Hester, ``The
+Internet of batteryless things,'' \textit{Communications of the ACM},
+vol.~67, no.~3, pp.~64--73, 2024.
+
+\bibitem{colin2016chain}
+A. Colin and B. Lucia, ``Chain: Tasks and channels for reliable
+intermittent programs,'' in \textit{Proc. ACM SIGPLAN Int. Conf.
+Object-Oriented Programming, Systems, Languages, and Applications
+(OOPSLA)}, 2016.
+
+\bibitem{vanderwoude2016ratchet}
+J. Van Der Woude and M. Hicks, ``Intermittent computation without
+hardware support or programmer intervention,'' in \textit{Proc. 12th
+USENIX Symp. Operating Systems Design and Implementation (OSDI)}, 2016,
+pp.~17--32.
+
+\bibitem{hicks2017clank}
+M. Hicks, ``Clank: Architectural support for intermittent computation,''
+in \textit{Proc. 44th Annu. Int. Symp. Computer Architecture (ISCA)},
+2017.
+
+% --- Deep focus: state inconsistency & checkpointing ---
+\bibitem{lucia2015dino}
+B. Lucia and B. Ransford, ``A simpler, safer programming and execution
+model for intermittent systems,'' in \textit{Proc. 36th ACM SIGPLAN
+Conf. Programming Language Design and Implementation (PLDI)}, 2015,
+pp.~575--585.
+
+\bibitem{ransford2014nonvolatile}
+B. Ransford and B. Lucia, ``Nonvolatile memory is a broken time
+machine,'' in \textit{Proc. Workshop on Memory Systems Performance and
+Correctness (MSPC)}, 2014.
+
+\bibitem{maeng2018adaptive}
+K. Maeng and B. Lucia, ``Adaptive dynamic checkpointing for safe
+efficient intermittent computing,'' in \textit{Proc. 13th USENIX Symp.
+Operating Systems Design and Implementation (OSDI)}, 2018,
+pp.~129--144.
+
+\bibitem{maeng2017alpaca}
+K. Maeng, A. Colin, and B. Lucia, ``Alpaca: Intermittent execution
+without checkpoints,'' \textit{Proc. ACM on Programming Languages
+(OOPSLA)}, vol.~1, pp.~96:1--96:30, 2017.
+
+% --- Attacks & mitigations ---
+\bibitem{krishnan2018exploiting}
+A. S. Krishnan and P. Schaumont, ``Exploiting security vulnerabilities
+in intermittent computing,'' in \textit{Proc. 8th Int. Conf. Security,
+Privacy, and Applied Cryptography Engineering (SPACE)}, 2018.
+
+\bibitem{ghodsi2017optimal}
+Z. Ghodsi, S. Garg, and R. Karri, ``Optimal checkpointing for secure
+intermittently-powered IoT devices,'' in \textit{Proc. IEEE/ACM Int.
+Conf. Computer-Aided Design (ICCAD)}, 2017.
+
+\bibitem{krishnan2019secure}
+A. S. Krishnan, C. Suslowicz, D. Dinu, and P. Schaumont, ``Secure
+intermittent computing protocol: Protecting state across power loss,''
+in \textit{Proc. Design, Automation \& Test in Europe Conf. (DATE)},
+2019.
+
+\bibitem{mottola2024energy}
+L. Mottola, A. Hameed, and T. Voigt, ``Energy attacks in the
+battery-less Internet of Things,'' in \textit{Proc. 17th European
+Workshop on Systems Security (EuroSec)}, 2024. (Preprint:
+arXiv:2304.08224, 2023.)
+
+\bibitem{singhal2023application}
+C. Singhal, T. Voigt, and L. Mottola, ``Application-aware energy attack
+mitigation in the battery-less Internet of Things,''
+arXiv:2307.05206, 2023.
+
+\bibitem{tedeschi2020security}
+P. Tedeschi, S. Sciancalepore, and R. Di Pietro, ``Security in energy
+harvesting networks: A survey of current solutions and research
+challenges,'' \textit{IEEE Communications Surveys \& Tutorials},
+vol.~22, no.~4, pp.~2658--2693, 2020.
 
 \end{thebibliography}
 
